@@ -340,6 +340,25 @@
     color: var(--white);
     border-color: var(--navy);
   }
+  /* Botón para marcar manualmente una pregunta como correcta (aparece al validar) */
+  .q-markok{
+    display:none;
+    background: var(--green-bg);
+    color: var(--green);
+    border:1px solid var(--green);
+    border-radius: 20px;
+    font-family: var(--font-body);
+    font-weight:700;
+    font-size:12px;
+    padding: 7px 14px;
+    min-height:34px;
+    cursor:pointer;
+    align-items:center;
+    gap:6px;
+    margin-left:8px;
+    transition: background .15s ease;
+  }
+  .q-markok:active{ background: #DDF0E4; }
 
   /* ================= PAGE ACTIONS ================= */
   .page-actions{
@@ -381,6 +400,21 @@
     text-align:center;
   }
   .page-score.ok{ background: var(--green-bg); color: var(--green); }
+
+  .reset-all{
+    margin-top: 8px;
+    background: var(--card);
+    border:1px solid var(--line);
+    border-radius: 20px;
+    padding: 7px 14px;
+    font-family: var(--font-body);
+    font-size: 11.5px;
+    font-weight:700;
+    color: var(--red);
+    cursor:pointer;
+    min-height:34px;
+  }
+  .reset-all:active{ background: var(--card2); }
 
   footer.note{
     text-align:center;
@@ -491,7 +525,8 @@
   </main>
 
   <footer class="note">
-    Al validar, las preguntas se marcan 🔴 muchos errores · 🟡 pocos errores · 🟢 perfecta. Todo se reinicia al recargar la página.
+    Al validar, las preguntas se marcan 🔴 muchos errores · 🟡 pocos errores · 🟢 perfecta. Al recargar solo se conservan las 🟢 (correctas); las 🟡 y 🔴 se reinician.
+    <div><button class="reset-all" id="resetAllBtn">🗑 Borrar mi progreso</button></div>
   </footer>
 
   <nav class="bottom-nav">
@@ -565,9 +600,48 @@
   const attempts = {};      // id -> array of input strings
   const autofillSnapshot = {}; // id -> {values:[], classes:[]}  (presencia = respuesta visible)
 
-  // Marcado de preguntas en la sesión actual (id -> 'red'|'yellow'|'green').
-  // No se guarda en el dispositivo: al recargar la página se reinicia todo.
+  // Marcado de preguntas (id -> 'red'|'yellow'|'green').
   const qStatus = {};
+
+  // ===== Persistencia en localStorage =====
+  // Necesita un origen estable: servir el sitio en http://localhost (no file://).
+  const STORE_KEY = 'goiquiz:' + (tema || 'sin-tema');
+  // Solo se conservan las preguntas respondidas correctamente (verde).
+  // Las amarillas y rojas no se guardan: al recargar se reinician.
+  function loadState(){
+    try{
+      const raw = localStorage.getItem(STORE_KEY);
+      if(!raw) return;
+      const saved = JSON.parse(raw);
+      const st = (saved && saved.status) || {};
+      const at = (saved && saved.attempts) || {};
+      for(const id in st){
+        if(st[id] === 'green'){
+          qStatus[id] = 'green';
+          if(at[id]) attempts[id] = at[id];
+        }
+      }
+    }catch(e){ /* almacenamiento no disponible */ }
+  }
+  function saveState(){
+    try{
+      const status = {}, att = {};
+      for(const id in qStatus){
+        if(qStatus[id] === 'green'){
+          status[id] = 'green';
+          if(attempts[id]) att[id] = attempts[id];
+        }
+      }
+      localStorage.setItem(STORE_KEY, JSON.stringify({ status: status, attempts: att }));
+    }catch(e){}
+  }
+  function clearState(){
+    try{ localStorage.removeItem(STORE_KEY); }catch(e){}
+    for(const k in qStatus) delete qStatus[k];
+    for(const k in attempts) delete attempts[k];
+    for(const k in autofillSnapshot) delete autofillSnapshot[k];
+  }
+  loadState();
 
   let currentTopic = 0;
 
@@ -583,6 +657,7 @@
     pageScore: document.getElementById('pageScore'),
     prevBtn: document.getElementById('prevBtn'),
     nextBtn: document.getElementById('nextBtn'),
+    resetAllBtn: document.getElementById('resetAllBtn'),
   };
 
   function normalize(s){
@@ -703,6 +778,12 @@
       revealBtn.addEventListener('click', ()=> toggleAutofillQuestion(d.id, block, revealBtn));
       actions.appendChild(revealBtn);
 
+      const markBtn = document.createElement('button');
+      markBtn.className = 'q-markok';
+      markBtn.textContent = '✓ Darla por correcta';
+      markBtn.addEventListener('click', ()=> markCorrect(d.id, block, markBtn));
+      actions.appendChild(markBtn);
+
       block.appendChild(head);
       block.appendChild(label);
       block.appendChild(fill);
@@ -751,6 +832,10 @@
       qStatus[d.id] = status;
       block.classList.remove('status-red','status-yellow','status-green');
       block.classList.add('status-' + status);
+
+      // El botón "darla por correcta" aparece al validar, solo si no está en verde.
+      const markBtn = block.querySelector('.q-markok');
+      if(markBtn) markBtn.style.display = status === 'green' ? 'none' : 'inline-flex';
     });
 
     renderChips();
@@ -761,6 +846,8 @@
     el.pageScore.textContent = allOk
       ? "¡Perfecto! " + totalCorrect + " de " + totalBlanks + " en esta hoja"
       : "Total de la hoja: " + totalCorrect + " de " + totalBlanks + " correctas";
+
+    saveState();
   }
 
   function toggleAutofillQuestion(id, block, btn){
@@ -796,15 +883,33 @@
     }
   }
 
+  function markCorrect(id, block, btn){
+    qStatus[id] = 'green';
+    block.classList.remove('status-red','status-yellow','status-green');
+    block.classList.add('status-green');
+    const result = block.querySelector('.result-line');
+    if(result){ result.textContent = 'Marcada como correcta ✓'; result.className = 'result-line ok'; }
+    if(btn) btn.style.display = 'none';
+    renderChips();
+    saveState();
+  }
+
   function retryPage(){
     topicItems(currentTopic).forEach(d=>{
       delete attempts[d.id];
       delete autofillSnapshot[d.id];
       delete qStatus[d.id];
     });
+    saveState();
     renderSheet();
     const firstInput = el.questions.querySelector('.blank-input');
     if(firstInput) firstInput.focus();
+  }
+
+  function resetProgress(){
+    if(!confirm('¿Borrar tu progreso guardado de este cuestionario?')) return;
+    clearState();
+    renderSheet();
   }
 
   function goToTopic(idx){
@@ -815,6 +920,7 @@
 
   el.validateBtn.addEventListener('click', validatePage);
   el.retryBtn.addEventListener('click', retryPage);
+  if(el.resetAllBtn) el.resetAllBtn.addEventListener('click', resetProgress);
   el.prevBtn.addEventListener('click', ()=>goToTopic(currentTopic-1));
   el.nextBtn.addEventListener('click', ()=>goToTopic(currentTopic+1));
 
